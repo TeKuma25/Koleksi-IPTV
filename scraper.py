@@ -74,8 +74,7 @@ def auto_categorize(tvg_id: str, title: str, current_group: str) -> str:
 
     for category, keywords in CATEGORY_RULES:
         for kw in keywords:
-            # Menggunakan regex boundary atau substring aman
-            if re.search(r'(?i)\b' + re.escape(kw), text_to_check) or kw in text_to_check:
+            if re.search(r'\b' + re.escape(kw) + r'\b', text_to_check):
                 return category
 
     return "General" if not clean_group or clean_group.lower() == "undefined" else clean_group
@@ -143,6 +142,7 @@ def parse_m3u(file_path: str) -> List[Dict[str, str]]:
         return channels
 
     current_meta = None
+    current_vlc_opts: List[str] = []
     with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
         for line in f:
             line = line.strip()
@@ -150,14 +150,19 @@ def parse_m3u(file_path: str) -> List[Dict[str, str]]:
                 continue
             if line.startswith("#EXTINF"):
                 current_meta = line
+                current_vlc_opts = []
+            elif line.startswith("#EXTVLCOPT:") and current_meta:
+                current_vlc_opts.append(line)
             elif line.startswith("#"):
                 continue
             elif current_meta:
                 channels.append({
                     "meta": current_meta,
+                    "vlc_opts": current_vlc_opts,
                     "url": line
                 })
                 current_meta = None
+                current_vlc_opts = []
     return channels
 
 def check_stream_active(channel: Dict[str, str], timeout: int = 4) -> Tuple[Dict[str, str], bool]:
@@ -185,16 +190,22 @@ def fetch_upstream_channels(country_code: str = "id") -> List[Dict[str, str]]:
             lines = resp.text.splitlines()
             upstream_channels = []
             curr_meta = None
+            curr_vlc_opts: List[str] = []
             for line in lines:
                 line = line.strip()
                 if line.startswith("#EXTINF"):
                     curr_meta = line
+                    curr_vlc_opts = []
+                elif line.startswith("#EXTVLCOPT:") and curr_meta:
+                    curr_vlc_opts.append(line)
                 elif curr_meta and not line.startswith("#") and line:
                     upstream_channels.append({
                         "meta": curr_meta,
+                        "vlc_opts": curr_vlc_opts,
                         "url": line
                     })
                     curr_meta = None
+                    curr_vlc_opts = []
             print(f"[+] Ditemukan {len(upstream_channels)} channel dari upstream.")
             return upstream_channels
     except Exception as e:
@@ -218,6 +229,7 @@ def save_m3u(file_path: str, channels: List[Dict[str, str]]):
             groups[final_group] = []
         groups[final_group].append({
             "meta": clean_meta,
+            "vlc_opts": ch.get("vlc_opts", []),
             "url": ch["url"]
         })
 
@@ -229,7 +241,10 @@ def save_m3u(file_path: str, channels: List[Dict[str, str]]):
             ch_list = groups[grp_name]
             f.write(f"\n# {grp_name}\n")
             for ch in ch_list:
-                f.write(f"{ch['meta']}\n{ch['url']}\n")
+                f.write(f"{ch['meta']}\n")
+                for opt in ch.get("vlc_opts", []):
+                    f.write(f"{opt}\n")
+                f.write(f"{ch['url']}\n")
 
     print(f"\n[+] Berhasil disimpan ke {file_path}")
     print(f"[+] Total: {len(channels)} channel aktif terorganisir ke {len(groups)} kategori:")
@@ -277,7 +292,10 @@ def update_playlist(input_m3u: str, country_code: str = "id", max_workers: int =
             if done_count % 15 == 0 or done_count == len(candidates):
                 print(f"    Progress: {done_count}/{len(candidates)} dicek, aktif saat ini: {len(active_channels)}")
 
-    # 4. Tulis hasil
+    # 4. Tulis hasil (jangan timpa playlist lama jika semua cek gagal)
+    if not active_channels:
+        print("[!] Tidak ada channel aktif terdeteksi, mempertahankan file lama agar tidak kosong.")
+        return
     save_m3u(input_m3u, active_channels)
 
 if __name__ == "__main__":
