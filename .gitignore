@@ -1,6 +1,10 @@
 # AI maintenance & agent workspace
 .agents/
 .ai/
+.claudeignore
+.cursorignore
+.cursorrules
+AGENTS.md
 ai_tools/
 prompts/
 notes/
